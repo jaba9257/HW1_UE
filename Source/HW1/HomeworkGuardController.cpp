@@ -7,6 +7,7 @@
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "HomeworkCharacter.h"
+#include "HomeworkFireSource.h"
 #include "HomeworkGuard.h"
 #include "Kismet/GameplayStatics.h"
 #include "Perception/AIPerceptionComponent.h"
@@ -88,18 +89,14 @@ void AHomeworkGuardController::ObservePlayer(AHomeworkCharacter* Player)
 void AHomeworkGuardController::OnPlayerInteraction()
 {
     const AHomeworkCharacter* Player = ObservedPlayer.Get();
-    UBlackboardComponent* Board = GetBlackboardComponent();
-    if (!Player || !Board || !GetPawn())
+    if (!Player || !GetPawn())
     {
         return;
     }
 
     constexpr double FleeDuration = 3.5;
     FleeUntilTime = GetWorld()->GetTimeSeconds() + FleeDuration;
-    Board->SetValueAsVector(FleeFromLocationKey, Player->GetActorLocation());
-    Board->SetValueAsBool(ShouldFleeKey, true);
-    Board->ClearValue(TargetActorKey);
-    Board->SetValueAsBool(HasNoiseKey, false);
+    InteractionThreatLocation = Player->GetActorLocation();
     UpdateAwareness();
 }
 
@@ -110,7 +107,7 @@ void AHomeworkGuardController::OnTargetPerceptionUpdated(AActor* Actor, FAIStimu
     if (!GetPawn() || !Board || !Player || !Player->IsPlayerControlled()
         || !Stimulus.WasSuccessfullySensed() || Stimulus.Tag != SprintNoiseTag
         || IsValid(Board->GetValueAsObject(TargetActorKey)) || Board->GetValueAsBool(HasNoiseKey)
-        || Board->GetValueAsBool(ShouldFleeKey))
+        || Board->GetValueAsBool(ShouldFleeKey) || AHomeworkFireSource::FindAt(GetWorld(), Stimulus.StimulusLocation))
     {
         return;
     }
@@ -123,7 +120,7 @@ void AHomeworkGuardController::UpdateAwareness()
 {
     auto* Guard = Cast<AHomeworkGuard>(GetPawn());
     UBlackboardComponent* Board = GetBlackboardComponent();
-    if (!Guard || !Board)
+    if (!Guard || !Board || Guard->IsDissolving())
     {
         return;
     }
@@ -135,24 +132,37 @@ void AHomeworkGuardController::UpdateAwareness()
     ObservePlayer(Player);
     const double Now = GetWorld()->GetTimeSeconds();
     const APlayerCameraManager* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0);
-    if (Board->GetValueAsBool(ShouldFleeKey))
+    const auto* NearbyFire = AHomeworkFireSource::FindAt(GetWorld(), Guard->GetActorLocation(), 135.0f);
+    const bool bLitByTorch = Player && Player->IsLitByTorch(*Guard);
+    const bool bFleeFromInteraction = Now < FleeUntilTime;
+    if (NearbyFire || bLitByTorch || bFleeFromInteraction)
     {
-        if (Now < FleeUntilTime)
+        FVector ThreatLocation = InteractionThreatLocation;
+        if (NearbyFire)
         {
-            Guard->GetCharacterMovement()->MaxWalkSpeed = 750.0f;
-            if (Camera)
-            {
-                Guard->UpdateAwarenessDisplay(EHomeworkGuardState::Flee, Camera->GetCameraLocation());
-            }
-            return;
+            ThreatLocation = NearbyFire->GetActorLocation();
         }
-        Board->SetValueAsBool(ShouldFleeKey, false);
+        else if (bLitByTorch)
+        {
+            ThreatLocation = Player->GetActorLocation();
+        }
+        Board->SetValueAsVector(FleeFromLocationKey, ThreatLocation);
+        Board->SetValueAsBool(ShouldFleeKey, true);
+        Board->ClearValue(TargetActorKey);
+        Board->SetValueAsBool(HasNoiseKey, false);
+        Guard->GetCharacterMovement()->MaxWalkSpeed = 750.0f;
+        if (Camera)
+        {
+            Guard->UpdateAwarenessDisplay(EHomeworkGuardState::Flee, Camera->GetCameraLocation());
+        }
+        return;
     }
+    Board->SetValueAsBool(ShouldFleeKey, false);
 
     const bool bTracking = Player && Board->GetValueAsObject(TargetActorKey) == Player;
     const float Range = bTracking ? LoseSightRange : SightRange;
-    const bool bInRange = Player && FVector::DistSquared(Player->GetActorLocation(), Guard->GetActorLocation())
-        <= FMath::Square(Range);
+    const bool bInRange = Player && !AHomeworkFireSource::FindAt(GetWorld(), Player->GetActorLocation())
+        && FVector::DistSquared(Player->GetActorLocation(), Guard->GetActorLocation()) <= FMath::Square(Range);
     const bool bVisible = bInRange && LineOfSightTo(Player);
     if (bVisible)
     {

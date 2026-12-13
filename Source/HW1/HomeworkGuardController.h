@@ -32,6 +32,7 @@ protected:
 
 private:
     void ObservePlayer(AHomeworkCharacter* Player);
+    FVector InteractionThreatLocation = FVector::ZeroVector;
 
     UFUNCTION()
     void OnPlayerInteraction();

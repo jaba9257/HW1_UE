@@ -5,6 +5,10 @@
 #include "HomeworkCharacter.generated.h"
 
 class UInputAction;
+class UMaterialInstanceDynamic;
+class UMaterialInterface;
+class UPointLightComponent;
+class UStaticMeshComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FHomeworkInteractionSignature);
 
@@ -64,6 +68,17 @@ public:
     UFUNCTION(BlueprintCallable, Category="Homework|Input")
     void Interact();
 
+    UFUNCTION(BlueprintCallable, Category="Homework|Torch")
+    void ToggleTorch();
+
+    UFUNCTION(BlueprintPure, Category="Homework|Torch")
+    bool IsTorchLit() const { return bTorchLit; }
+
+    UFUNCTION(BlueprintPure, Category="Homework|Torch")
+    float GetTorchFuelFraction() const;
+
+    bool IsLitByTorch(const AActor& Target) const;
+
 protected:
     virtual void BeginPlay() override;
     virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
@@ -74,9 +89,38 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Homework|Input")
     TObjectPtr<UInputAction> InteractAction;
 
+    UPROPERTY(EditDefaultsOnly, Category="Homework|Torch")
+    TObjectPtr<UInputAction> TorchAction;
+
+    UPROPERTY(EditDefaultsOnly, Category="Homework|Torch")
+    TObjectPtr<UMaterialInterface> TorchFlameMaterial;
+
+    UPROPERTY(EditDefaultsOnly, Category="Homework|Torch", meta=(ClampMin="1"))
+    float TorchBurnDuration = 55.0f;
+
 private:
     void SetSprinting(bool bNewSprinting);
     void UpdateSprintNoise(float DeltaSeconds);
+    void UpdateTorch(float DeltaSeconds);
+    void UpdateTorchVisuals();
+
+    UFUNCTION()
+    void RefillTorchAtFire();
+
+    UPROPERTY(VisibleAnywhere, Category="Homework|Torch")
+    TObjectPtr<UStaticMeshComponent> TorchHandle;
+
+    UPROPERTY(VisibleAnywhere, Category="Homework|Torch")
+    TObjectPtr<UStaticMeshComponent> TorchTip;
+
+    UPROPERTY(VisibleAnywhere, Category="Homework|Torch")
+    TObjectPtr<UPointLightComponent> TorchLight;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInstanceDynamic> TorchFlame;
+
+    bool bTorchLit = false;
+    float TorchFuel = 0.0f;
     bool bSprintHeld = false;
     bool bExhaustedUntilRelease = false;
     float TimeSinceSprint = 0.0f;

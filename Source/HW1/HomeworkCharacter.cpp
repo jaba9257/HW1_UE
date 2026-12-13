@@ -1,13 +1,58 @@
 #include "HomeworkCharacter.h"
+#include "Components/PointLightComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "EnhancedInputComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "HomeworkFireSource.h"
+#include "HomeworkGuard.h"
 #include "HomeworkGuardController.h"
 #include "HW1.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Perception/AISense_Hearing.h"
+#include "UObject/ConstructorHelpers.h"
+
+namespace
+{
+    constexpr float TorchRange = 1100.0f;
+    constexpr float TorchIntensity = 1200.0f;
+    constexpr float TorchDamagePerSecond = 35.0f;
+}
 
 AHomeworkCharacter::AHomeworkCharacter()
 {
     PrimaryActorTick.bCanEverTick = true;
+
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> HandleMesh(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> TipMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+    TorchHandle = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("TorchHandle"));
+    TorchHandle->SetupAttachment(GetRootComponent());
+    TorchHandle->SetStaticMesh(HandleMesh.Object);
+    TorchHandle->SetRelativeLocationAndRotation(FVector(24, 40, 17), FRotator(18, 0, 0));
+    TorchHandle->SetRelativeScale3D(FVector(0.075, 0.075, 0.4));
+    TorchHandle->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    TorchHandle->SetCanEverAffectNavigation(false);
+    TorchHandle->CastShadow = false;
+
+    TorchTip = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("TorchTip"));
+    TorchTip->SetupAttachment(GetRootComponent());
+    TorchTip->SetStaticMesh(TipMesh.Object);
+    TorchTip->SetRelativeLocation(FVector(31, 40, 40));
+    TorchTip->SetRelativeScale3D(FVector(0.13, 0.13, 0.20));
+    TorchTip->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    TorchTip->SetCanEverAffectNavigation(false);
+    TorchTip->CastShadow = false;
+
+    TorchLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("TorchLight"));
+    TorchLight->SetupAttachment(GetRootComponent());
+    TorchLight->SetMobility(EComponentMobility::Movable);
+    TorchLight->SetRelativeLocation(FVector(34, 40, 57));
+    TorchLight->SetLightColor(FLinearColor(1.0f, 0.62f, 0.30f));
+    TorchLight->SetAttenuationRadius(TorchRange);
+    TorchLight->SetIntensity(TorchIntensity);
+    TorchLight->SetVisibility(false);
 }
 
 void AHomeworkCharacter::BeginPlay()
@@ -16,6 +61,16 @@ void AHomeworkCharacter::BeginPlay()
     MaxStamina = FMath::Max(1.0f, MaxStamina);
     Stamina = MaxStamina;
     SetSprinting(false);
+
+    TorchFuel = TorchBurnDuration;
+    TorchHandle->SetVisibility(TorchAction != nullptr);
+    TorchTip->SetVisibility(TorchAction != nullptr);
+    if (TorchFlameMaterial)
+    {
+        TorchFlame = TorchTip->CreateDynamicMaterialInstance(0, TorchFlameMaterial);
+    }
+    OnInteraction.AddUniqueDynamic(this, &AHomeworkCharacter::RefillTorchAtFire);
+    UpdateTorchVisuals();
 }
 
 void AHomeworkCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -32,6 +87,10 @@ void AHomeworkCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
         if (ensureMsgf(InteractAction, TEXT("Assign IA_Interact in BP_ThirdPersonCharacter")))
         {
             Input->BindAction(InteractAction, ETriggerEvent::Started, this, &AHomeworkCharacter::Interact);
+        }
+        if (TorchAction)
+        {
+            Input->BindAction(TorchAction, ETriggerEvent::Started, this, &AHomeworkCharacter::ToggleTorch);
         }
     }
 }
@@ -86,6 +145,7 @@ void AHomeworkCharacter::Tick(float DeltaSeconds)
     }
 
     UpdateSprintNoise(Step);
+    UpdateTorch(Step);
 }
 
 void AHomeworkCharacter::UpdateSprintNoise(float DeltaSeconds)
@@ -110,6 +170,8 @@ void AHomeworkCharacter::UpdateSprintNoise(float DeltaSeconds)
 void AHomeworkCharacter::UnPossessed()
 {
     StopSprint();
+    bTorchLit = false;
+    UpdateTorchVisuals();
     Super::UnPossessed();
 }
 
@@ -121,4 +183,73 @@ void AHomeworkCharacter::Interact()
 float AHomeworkCharacter::GetStaminaFraction() const
 {
     return MaxStamina > 0.0f ? FMath::Clamp(Stamina / MaxStamina, 0.0f, 1.0f) : 0.0f;
+}
+
+void AHomeworkCharacter::ToggleTorch()
+{
+    bTorchLit = TorchAction && !bTorchLit && TorchFuel > 0.0f;
+    UpdateTorchVisuals();
+}
+
+float AHomeworkCharacter::GetTorchFuelFraction() const
+{
+    return TorchBurnDuration > 0.0f ? FMath::Clamp(TorchFuel / TorchBurnDuration, 0.0f, 1.0f) : 0.0f;
+}
+
+void AHomeworkCharacter::UpdateTorchVisuals()
+{
+    const float Strength = FMath::Lerp(0.3f, 1.0f, GetTorchFuelFraction());
+    TorchLight->SetAttenuationRadius(TorchRange * Strength);
+    TorchLight->SetIntensity(TorchIntensity * Strength);
+    TorchLight->SetVisibility(bTorchLit);
+    if (TorchFlame)
+    {
+        TorchFlame->SetScalarParameterValue(TEXT("FlameStrength"), bTorchLit ? 7.0f * Strength : 0.0f);
+    }
+}
+
+bool AHomeworkCharacter::IsLitByTorch(const AActor& Target) const
+{
+    const FVector Origin = TorchLight->GetComponentLocation();
+    const FVector Destination = Target.GetActorLocation() + FVector(0, 0, 35);
+    if (!bTorchLit || FVector::DistSquared(Origin, Destination) >= FMath::Square(TorchLight->AttenuationRadius))
+    {
+        return false;
+    }
+
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(HomeworkTorch), false, this);
+    Query.AddIgnoredActor(&Target);
+    return !GetWorld()->LineTraceTestByChannel(Origin, Destination, ECC_Visibility, Query);
+}
+
+void AHomeworkCharacter::UpdateTorch(float DeltaSeconds)
+{
+    if (!bTorchLit)
+    {
+        return;
+    }
+
+    const float BurnTime = FMath::Min(DeltaSeconds, TorchFuel);
+    if (HasAuthority() && BurnTime > 0.0f)
+    {
+        for (TActorIterator<AHomeworkGuard> Guard(GetWorld()); Guard; ++Guard)
+        {
+            if (!Guard->IsDissolving() && IsLitByTorch(**Guard))
+            {
+                Guard->ApplyTorchDamage(TorchDamagePerSecond * BurnTime);
+            }
+        }
+    }
+    TorchFuel -= BurnTime;
+    bTorchLit = TorchFuel > 0.0f;
+    UpdateTorchVisuals();
+}
+
+void AHomeworkCharacter::RefillTorchAtFire()
+{
+    if (TorchAction && AHomeworkFireSource::FindAt(GetWorld(), GetActorLocation()))
+    {
+        TorchFuel = TorchBurnDuration;
+        UpdateTorchVisuals();
+    }
 }

@@ -1,10 +1,12 @@
 #include "HomeworkGuard.h"
 
+#include "BrainComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "HomeworkGuardController.h"
+#include "Materials/MaterialInstanceDynamic.h"
 
 #define LOCTEXT_NAMESPACE "HomeworkGuard"
 
@@ -29,8 +31,76 @@ AHomeworkGuard::AHomeworkGuard()
     AwarenessLabel->SetTextRenderColor(FColor(98, 226, 212));
 }
 
+void AHomeworkGuard::BeginPlay()
+{
+    Super::BeginPlay();
+
+    if (!AwarenessLabel)
+    {
+        AwarenessLabel = FindComponentByClass<UTextRenderComponent>();
+    }
+    if (GhostMaterial)
+    {
+        GhostAppearance = UMaterialInstanceDynamic::Create(GhostMaterial, this);
+        for (int32 Index = 0; Index < GetMesh()->GetNumMaterials(); ++Index)
+        {
+            GetMesh()->SetMaterial(Index, GhostAppearance);
+        }
+    }
+}
+
+void AHomeworkGuard::ApplyTorchDamage(float Amount)
+{
+    if (!GhostAppearance || IsDissolving() || Amount <= 0.0f)
+    {
+        return;
+    }
+
+    Health = FMath::Max(0.0f, Health - Amount);
+    GhostAppearance->SetScalarParameterValue(TEXT("HealthFraction"), Health / MaxHealth);
+    if (IsDissolving())
+    {
+        if (auto* GuardController = Cast<AHomeworkGuardController>(GetController()))
+        {
+            GuardController->StopMovement();
+            if (UBrainComponent* Brain = GuardController->GetBrainComponent())
+            {
+                Brain->StopLogic(TEXT("Ghost dissolving"));
+            }
+        }
+        GetCharacterMovement()->DisableMovement();
+        SetActorEnableCollision(false);
+        if (AwarenessLabel)
+        {
+            AwarenessLabel->SetVisibility(false);
+        }
+    }
+}
+
+void AHomeworkGuard::Tick(float DeltaSeconds)
+{
+    Super::Tick(DeltaSeconds);
+    if (!IsDissolving())
+    {
+        return;
+    }
+
+    constexpr float DissolveDuration = 1.6f;
+    DissolveElapsed += DeltaSeconds;
+    GhostAppearance->SetScalarParameterValue(TEXT("Dissolve"), FMath::Min(DissolveElapsed / DissolveDuration, 1.0f));
+    if (DissolveElapsed >= DissolveDuration)
+    {
+        Destroy();
+    }
+}
+
 void AHomeworkGuard::UpdateAwarenessDisplay(EHomeworkGuardState State, const FVector& ViewLocation)
 {
+    if (!AwarenessLabel)
+    {
+        return;
+    }
+
     AwarenessLabel->SetWorldRotation((ViewLocation - AwarenessLabel->GetComponentLocation()).Rotation());
     if (DisplayedState == State)
     {
