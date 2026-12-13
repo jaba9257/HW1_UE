@@ -14,4 +14,8 @@ public:
 
     UPROPERTY(Transient, BlueprintReadOnly, Category="Homework|Animation")
     bool bIsSprinting = false;
+
+protected:
+    virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override;
+    virtual void DestroyAnimInstanceProxy(FAnimInstanceProxy* InProxy) override;
 };

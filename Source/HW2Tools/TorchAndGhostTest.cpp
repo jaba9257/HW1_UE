@@ -6,6 +6,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Editor.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -76,8 +77,9 @@ namespace
             const auto* Board = Controller ? Controller->GetBlackboardComponent() : nullptr;
             if (!Tree || !Board) return false;
             auto* Light = Player->FindComponentByClass<UPointLightComponent>();
+            auto* Handle = FindObject<UStaticMeshComponent>(Player, TEXT("TorchHandle"));
             auto* Tip = FindObject<UStaticMeshComponent>(Player, TEXT("TorchTip"));
-            if (!Light || !Tip)
+            if (!Light || !Handle || !Tip)
             {
                 Test.AddError(TEXT("Missing torch components"));
                 return true;
@@ -104,6 +106,13 @@ namespace
                 Test.TestTrue(TEXT("A full path detours around the first safe zone"),
                     Detour && Detour->IsValid() && !Detour->IsPartial() && Detour->GetPathLength() > FVector::Dist(A, B) + 80);
                 Test.TestFalse(TEXT("Torch starts extinguished"), Player->IsTorchLit() || Light->IsVisible());
+                Test.TestTrue(TEXT("Imported torch and flame are attached to the right hand"),
+                    GetNameSafe(Handle->GetStaticMesh()) == TEXT("SM_WoodenTorch")
+                    && GetNameSafe(Tip->GetStaticMesh()) == TEXT("SM_WoodenTorchFlame")
+                    && Handle->GetAttachParent() == Player->GetMesh()
+                    && Handle->GetAttachSocketName() == TEXT("hand_r")
+                    && Tip->GetAttachParent() == Handle && Light->GetAttachParent() == Handle);
+                Test.TestFalse(TEXT("The flame geometry is hidden when extinguished"), Tip->IsVisible());
                 Test.TestNotNull(TEXT("Existing guard keeps its state label"), Guard.FindComponentByClass<UTextRenderComponent>());
                 Place(Guard, FVector(0, 0, 98));
                 Place(*Player, FVector(-720, -240, 98));
@@ -114,6 +123,11 @@ namespace
             }
             case 1:
                 if (Board->GetValueAsObject(AHomeworkGuardController::TargetActorKey) != Player) break;
+                Test.TestTrue(TEXT("The index finger curls around the torch handle"),
+                    Player->GetMesh()->GetSocketTransform(TEXT("index_02_r"), RTS_ParentBoneSpace).Rotator().Yaw < -60.0);
+                Test.TestTrue(TEXT("The wrapped part of the handle rests against the right palm"),
+                    FVector::Dist(Handle->GetComponentTransform().TransformPosition(FVector(0, 0, -4)),
+                        Player->GetMesh()->GetSocketLocation(TEXT("middle_01_r"))) < 6.0);
                 Press(*PC, EKeys::F);
                 ++Phase;
                 break;
@@ -127,13 +141,14 @@ namespace
                 Test.TestTrue(TEXT("Fuel reduces light range and intensity"), Player->GetTorchFuelFraction() < 1.0f
                     && Light->AttenuationRadius < FullRange && Light->Intensity < FullIntensity);
                 Test.TestTrue(TEXT("Torch tip emits light while lit"), ScalarParameter(*Tip, TEXT("FlameStrength")) > 0.0f);
+                Test.TestTrue(TEXT("The flame geometry is visible when lit"), Tip->IsVisible());
                 Press(*PC, EKeys::F);
                 ++Phase;
                 break;
             case 3:
                 if (Player->IsTorchLit()) break;
                 Test.TestTrue(TEXT("Second F extinguishes both the light and its material"),
-                    !Light->IsVisible() && ScalarParameter(*Tip, TEXT("FlameStrength")) == 0.0f);
+                    !Light->IsVisible() && !Tip->IsVisible() && ScalarParameter(*Tip, TEXT("FlameStrength")) == 0.0f);
                 Place(*Player, FVector(-2200, -600, 98));
                 Controller->StopMovement();
                 Place(Guard, FVector(-1880, -750, 98));

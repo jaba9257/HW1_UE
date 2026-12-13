@@ -77,6 +77,7 @@ public:
     UFUNCTION(BlueprintPure, Category="Homework|Torch")
     float GetTorchFuelFraction() const;
 
+    bool HasTorch() const { return TorchAction != nullptr; }
     bool IsLitByTorch(const AActor& Target) const;
 
 protected:

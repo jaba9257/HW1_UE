@@ -2,6 +2,7 @@
 #include "BehaviorTree/BlackboardComponent.h"
 #include "BehaviorTree/BTNode.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Editor.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -137,6 +138,8 @@ namespace
                     break;
                 }
                 Test.TestTrue(TEXT("Real sprint input triggers hearing before visual detection"), Player->bIsSprinting && Target == nullptr);
+                Test.TestTrue(TEXT("The torch grip stays closed while sprinting"),
+                    Player->GetMesh()->GetSocketTransform(TEXT("index_02_r"), RTS_ParentBoneSpace).Rotator().Yaw < -60.0);
                 Key(EKeys::D, IE_Released);
                 Key(EKeys::LeftShift, IE_Released);
                 NoiseOrigin = Board->GetValueAsVector(AHomeworkGuardController::NoiseLocationKey);

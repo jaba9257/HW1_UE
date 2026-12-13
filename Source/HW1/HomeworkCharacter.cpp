@@ -1,5 +1,6 @@
 #include "HomeworkCharacter.h"
 #include "Components/PointLightComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "EnhancedInputComponent.h"
 #include "Engine/StaticMesh.h"
@@ -25,30 +26,32 @@ AHomeworkCharacter::AHomeworkCharacter()
 {
     PrimaryActorTick.bCanEverTick = true;
 
-    static ConstructorHelpers::FObjectFinder<UStaticMesh> HandleMesh(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
-    static ConstructorHelpers::FObjectFinder<UStaticMesh> TipMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> HandleMesh(
+        TEXT("/Game/HW3/Torch/SM_WoodenTorch/StaticMeshes/SM_WoodenTorch.SM_WoodenTorch"));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> TipMesh(
+        TEXT("/Game/HW3/Torch/SM_WoodenTorchFlame/StaticMeshes/SM_WoodenTorchFlame.SM_WoodenTorchFlame"));
     TorchHandle = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("TorchHandle"));
-    TorchHandle->SetupAttachment(GetRootComponent());
+    TorchHandle->SetupAttachment(GetMesh(), TEXT("hand_r"));
     TorchHandle->SetStaticMesh(HandleMesh.Object);
-    TorchHandle->SetRelativeLocationAndRotation(FVector(24, 40, 17), FRotator(18, 0, 0));
-    TorchHandle->SetRelativeScale3D(FVector(0.075, 0.075, 0.4));
+    TorchHandle->SetRelativeLocationAndRotation(FVector(-10.7, 2.4, 4.0), FRotator(-6.0, 0.0, 5.0));
     TorchHandle->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     TorchHandle->SetCanEverAffectNavigation(false);
     TorchHandle->CastShadow = false;
 
     TorchTip = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("TorchTip"));
-    TorchTip->SetupAttachment(GetRootComponent());
+    TorchTip->SetupAttachment(TorchHandle);
     TorchTip->SetStaticMesh(TipMesh.Object);
-    TorchTip->SetRelativeLocation(FVector(31, 40, 40));
-    TorchTip->SetRelativeScale3D(FVector(0.13, 0.13, 0.20));
+    TorchTip->SetRelativeLocation(FVector(0, 0, 33));
     TorchTip->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     TorchTip->SetCanEverAffectNavigation(false);
+    TorchTip->SetVisibility(false);
     TorchTip->CastShadow = false;
+    TorchTip->bDisallowNanite = true;
 
     TorchLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("TorchLight"));
-    TorchLight->SetupAttachment(GetRootComponent());
+    TorchLight->SetupAttachment(TorchHandle);
     TorchLight->SetMobility(EComponentMobility::Movable);
-    TorchLight->SetRelativeLocation(FVector(34, 40, 57));
+    TorchLight->SetRelativeLocation(FVector(0, 0, 47));
     TorchLight->SetLightColor(FLinearColor(1.0f, 0.62f, 0.30f));
     TorchLight->SetAttenuationRadius(TorchRange);
     TorchLight->SetIntensity(TorchIntensity);
@@ -63,8 +66,7 @@ void AHomeworkCharacter::BeginPlay()
     SetSprinting(false);
 
     TorchFuel = TorchBurnDuration;
-    TorchHandle->SetVisibility(TorchAction != nullptr);
-    TorchTip->SetVisibility(TorchAction != nullptr);
+    TorchHandle->SetVisibility(HasTorch());
     if (TorchFlameMaterial)
     {
         TorchFlame = TorchTip->CreateDynamicMaterialInstance(0, TorchFlameMaterial);
@@ -202,6 +204,7 @@ void AHomeworkCharacter::UpdateTorchVisuals()
     TorchLight->SetAttenuationRadius(TorchRange * Strength);
     TorchLight->SetIntensity(TorchIntensity * Strength);
     TorchLight->SetVisibility(bTorchLit);
+    TorchTip->SetVisibility(bTorchLit);
     if (TorchFlame)
     {
         TorchFlame->SetScalarParameterValue(TEXT("FlameStrength"), bTorchLit ? 7.0f * Strength : 0.0f);
